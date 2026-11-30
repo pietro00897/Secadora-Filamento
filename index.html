@@ -1,0 +1,981 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Secadora de Filamento 3D — WebGL CAD & Fluxo de Ar</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    :root {
+      --background: #0f172a;
+      --card: #1e293b;
+      --foreground: #f8fafc;
+      --muted-foreground: #94a3b8;
+      --border: #334155;
+      --primary: #3b82f6;
+      --primary-foreground: #ffffff;
+      --secondary: #334155;
+      --secondary-foreground: #f8fafc;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 0; }
+    canvas { touch-action: none; display: block; }
+    #glCanvas { cursor: grab; }
+    #glCanvas:active { cursor: grabbing; }
+    #hudCanvas { pointer-events: none; position: absolute; inset: 0; }
+    .range-slider { accent-color: var(--primary); width: 100%; }
+    .pill-btn { transition: all 0.15s ease; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased min-h-screen">
+  <div class="max-w-[1440px] mx-auto p-3 sm:p-4 space-y-3">
+    <!-- Header -->
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--border)]">
+      <div>
+        <h1 class="text-base sm:text-lg font-semibold tracking-tight flex items-center gap-2 flex-wrap">
+          <span>Secadora de Filamento 3D — Projeto Final de Peças</span>
+          <span class="text-xs font-normal px-2 py-0.5 rounded-full bg-[var(--secondary)] text-[var(--secondary-foreground)]">
+            WebGL Sólido (Z-Buffer) • Blindagem em U • Sensores &amp; Cabos
+          </span>
+        </h1>
+        <p class="text-xs text-[var(--muted-foreground)] mt-0.5">
+          Arraste para girar 360° • Scroll para zoom • Pronto para gerar os STLs em ABS/PETG
+        </p>
+      </div>
+      <!-- Camera View Presets -->
+      <div class="flex flex-wrap items-center gap-1.5">
+        <button data-view="iso" class="view-btn pill-btn text-xs px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">Isométrica</button>
+        <button data-view="front" class="view-btn pill-btn text-xs px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)]">Corte Frontal</button>
+        <button data-view="chamber" class="view-btn pill-btn text-xs px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)]">Câmara Quente</button>
+        <button data-view="sensors" class="view-btn pill-btn text-xs px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)]">Ver Sensores</button>
+        <button data-view="top" class="view-btn pill-btn text-xs px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)]">Topo</button>
+      </div>
+    </div>
+
+    <!-- Main Grid -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+      <!-- 3D Viewport Column -->
+      <div class="lg:col-span-8 space-y-3">
+        <div class="relative rounded-xl border border-[var(--border)] bg-[var(--card)] overflow-hidden">
+          <div class="absolute top-2.5 left-2.5 z-10 flex flex-wrap gap-1.5 pointer-events-none">
+            <span id="badgeLayout" class="text-xs px-2 py-0.5 rounded-md bg-[var(--background)]/90 border border-[var(--border)] font-medium">
+              ★ Blindagem em U (ABS + Alumínio) + 2× Fan 80mm
+            </span>
+            <span class="text-xs px-2 py-0.5 rounded-md bg-[var(--background)]/90 border border-[var(--border)] font-medium" style="color:#22c55e">
+              ✓ Isopor 100% Protegido
+            </span>
+          </div>
+
+          <div id="canvasWrap" class="w-full h-[400px] sm:h-[500px] lg:h-[560px] relative">
+            <canvas id="glCanvas" class="w-full h-full"></canvas>
+            <canvas id="hudCanvas" class="w-full h-full"></canvas>
+          </div>
+
+          <!-- Legend Bar -->
+          <div class="px-3 py-2 border-t border-[var(--border)] bg-[var(--card)] flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex flex-wrap items-center gap-3">
+              <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full inline-block" style="background:#38bdf8"></span>Ar fresco</span>
+              <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full inline-block" style="background:#ef4444"></span>Ar quente (40W)</span>
+              <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full inline-block" style="background:#f59e0b"></span>Secagem</span>
+              <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full inline-block" style="background:#a855f7"></span>Saída úmida</span>
+              <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full inline-block" style="background:#22c55e"></span>Sonda NTC (W3001)</span>
+              <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full inline-block" style="background:#06b6d4"></span>Higrômetro</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <button id="btnPause" class="px-2 py-0.5 rounded border border-[var(--border)] hover:bg-[var(--secondary)] text-xs">Pausar Fluxo</button>
+              <button id="btnResetCam" class="px-2 py-0.5 rounded border border-[var(--border)] hover:bg-[var(--secondary)] text-xs">Resetar</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Telemetry Strip -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div class="p-3 rounded-xl border border-[var(--border)] bg-[var(--card)]">
+            <div class="text-xs text-[var(--muted-foreground)]">Temp. nos Carretéis</div>
+            <div id="kpiSpoolTemp" class="text-lg font-semibold font-mono tabular-nums mt-0.5">65.0 °C</div>
+            <div id="kpiSpoolSub" class="text-xs text-[var(--muted-foreground)] mt-0.5">Alvo: 65 °C (PETG) ✓</div>
+          </div>
+          <div class="p-3 rounded-xl border border-[var(--border)] bg-[var(--card)]">
+            <div class="text-xs text-[var(--muted-foreground)]">Isopor (Parede / Piso)</div>
+            <div id="kpiWallTemp" class="text-lg font-semibold font-mono tabular-nums mt-0.5">46 °C</div>
+            <div class="text-xs mt-0.5" style="color:#22c55e">Blindado em U (&lt; 80 °C) ✓</div>
+          </div>
+          <div class="p-3 rounded-xl border border-[var(--border)] bg-[var(--card)]">
+            <div class="text-xs text-[var(--muted-foreground)]">Uniformidade Térmica</div>
+            <div id="kpiUniform" class="text-lg font-semibold font-mono tabular-nums mt-0.5">97%</div>
+            <div id="kpiUniformSub" class="text-xs text-[var(--muted-foreground)] mt-0.5">ΔT entre carretéis: ~0.8 °C</div>
+          </div>
+          <div class="p-3 rounded-xl border border-[var(--border)] bg-[var(--card)]">
+            <div class="text-xs text-[var(--muted-foreground)]">Peças p/ Imprimir</div>
+            <div class="text-lg font-semibold font-mono tabular-nums mt-0.5">6 peças</div>
+            <div class="text-xs text-[var(--muted-foreground)] mt-0.5">ABS (câmara) + PETG (grade)</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Controls Column -->
+      <div class="lg:col-span-4 space-y-3">
+        <!-- Fan Setup -->
+        <div class="p-3.5 rounded-xl border border-[var(--border)] bg-[var(--card)] space-y-2.5">
+          <h2 class="text-sm font-semibold">1. Configuração de Ventoinhas</h2>
+          <div class="grid grid-cols-1 gap-1.5">
+            <button data-setup="dual80" class="setup-btn text-left p-2.5 rounded-lg border border-[var(--primary)] bg-[var(--primary)]/10">
+              <div class="text-xs font-semibold flex items-center justify-between gap-1">
+                <span>★ 2× Fan 80mm na Bandeja ABS</span>
+                <span class="text-[11px] px-1.5 py-0.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)] shrink-0">Melhor</span>
+              </div>
+              <div class="text-xs text-[var(--muted-foreground)] mt-0.5">
+                Duas 80×80×25 mm lado a lado jogando ar sobre a lâmpada 40W contra a base blindada em U.
+              </div>
+            </button>
+            <button data-setup="quad" class="setup-btn text-left p-2.5 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)]/50">
+              <div class="text-xs font-semibold">Turbo: 2× 80mm + 2× 60mm no Plenum</div>
+              <div class="text-xs text-[var(--muted-foreground)] mt-0.5">
+                Adiciona 2× 60mm na saída inferior do defletor empurrando ar sob alta pressão pela rampa.
+              </div>
+            </button>
+            <button data-setup="single70" class="setup-btn text-left p-2.5 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)]/50">
+              <div class="text-xs font-semibold">1× 80mm + 1× 70mm AVC (Ball Bearing)</div>
+              <div class="text-xs text-[var(--muted-foreground)] mt-0.5">
+                Usa a AVC 70mm de rolamento de esfera (máxima vida útil em secagens longas de ABS).
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <!-- Simulation Parameters -->
+        <div class="p-3.5 rounded-xl border border-[var(--border)] bg-[var(--card)] space-y-3">
+          <h2 class="text-sm font-semibold">2. Parâmetros de Teste</h2>
+          <div>
+            <div class="text-xs text-[var(--muted-foreground)] mb-1.5">Material / Temperatura Alvo (W3001)</div>
+            <div class="grid grid-cols-3 gap-1.5">
+              <button data-mat="pla" class="mat-btn text-xs py-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)]">PLA • 50°C</button>
+              <button data-mat="petg" class="mat-btn text-xs py-1.5 rounded-md border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">PETG • 65°C</button>
+              <button data-mat="abs" class="mat-btn text-xs py-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)]">ABS • 75°C</button>
+            </div>
+          </div>
+
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span class="text-[var(--muted-foreground)]">Carretéis de 1 kg (Ø200×68 mm)</span>
+              <span id="valSpools" class="font-mono font-medium">2 carretéis</span>
+            </div>
+            <input id="slSpools" type="range" min="1" max="3" step="1" value="2" class="range-slider" />
+          </div>
+
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span class="text-[var(--muted-foreground)]">Tensão das Ventoinhas</span>
+              <span id="valFan" class="font-mono font-medium">10.2 V (80%)</span>
+            </div>
+            <input id="slFan" type="range" min="35" max="100" step="5" value="80" class="range-slider" />
+          </div>
+
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span class="text-[var(--muted-foreground)]">Registro Saída Úmida (Damper)</span>
+              <span id="valVent" class="font-mono font-medium">30% (Ideal)</span>
+            </div>
+            <input id="slVent" type="range" min="0" max="100" step="10" value="30" class="range-slider" />
+          </div>
+        </div>
+
+        <!-- Visual Layers -->
+        <div class="p-3.5 rounded-xl border border-[var(--border)] bg-[var(--card)] space-y-2.5">
+          <h2 class="text-sm font-semibold">3. Camadas de Inspeção</h2>
+          <div class="grid grid-cols-2 gap-2 text-xs">
+            <label class="flex items-center gap-2 cursor-pointer select-none">
+              <input id="chkCutaway" type="checkbox" checked class="accent-[var(--primary)]" />
+              <span>Abrir frente</span>
+            </label>
+            <label class="flex items-center gap-2 cursor-pointer select-none">
+              <input id="chkLid" type="checkbox" class="accent-[var(--primary)]" />
+              <span>Mostrar tampa</span>
+            </label>
+            <label class="flex items-center gap-2 cursor-pointer select-none">
+              <input id="chkSpools" type="checkbox" checked class="accent-[var(--primary)]" />
+              <span>Carretéis</span>
+            </label>
+            <label class="flex items-center gap-2 cursor-pointer select-none">
+              <input id="chkAirflow" type="checkbox" checked class="accent-[var(--primary)]" />
+              <span>Fluxo de ar 3D</span>
+            </label>
+            <label class="flex items-center gap-2 cursor-pointer select-none">
+              <input id="chkCables" type="checkbox" checked class="accent-[var(--primary)]" />
+              <span>Cabos 3D sólidos</span>
+            </label>
+            <label class="flex items-center gap-2 cursor-pointer select-none">
+              <input id="chkLabels" type="checkbox" checked class="accent-[var(--primary)]" />
+              <span>Legendas 3D</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Parts & Sensors Summary -->
+        <div class="p-3 rounded-xl border border-[var(--border)] bg-[var(--card)] text-xs space-y-1.5">
+          <div class="font-semibold">Blindagem em U &amp; Posição dos Sensores</div>
+          <p class="text-[var(--muted-foreground)] leading-relaxed">
+            <strong>Base inteira + 2 paredes (ABS + Alumínio):</strong> O piso da Câmara Quente agora tem uma chapa inteira em ABS (espaçada 5 mm do isopor) com rampa de 45° no canto direito e pedestal integrado para o soquete E27 — o ar quente nunca bate no isopor.<br/>
+            <strong style="color:#22c55e">Sonda NTC (W3001):</strong> presa na grade, logo após o defletor (mede o ar que entra no 1º carretel sem radiação direta).<br/>
+            <strong style="color:#06b6d4">Higrômetro:</strong> display embutido fora na frente-esquerda e sonda cilíndrica presa por dentro no canto superior esquerdo (perto da saída úmida).
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // STATE & PHYSICAL COORDINATES (mm, centered at box interior 0,0,0)
+    // Outer: 440 x 350 x 250 | Inner: 380 x 280 x 200
+    // =========================================================================
+    const BOX = {
+      baffleX: 72,
+      fanShelfY: 78,
+      lampX: 128,
+      ventX: -135,
+      intakeX: 138
+    };
+
+    const MATERIALS = {
+      pla:  { name: 'PLA',  target: 50 },
+      petg: { name: 'PETG', target: 65 },
+      abs:  { name: 'ABS',  target: 75 }
+    };
+
+    const state = {
+      setup: 'dual80',
+      material: 'petg',
+      spools: 2,
+      fanPct: 80,
+      ventPct: 30,
+      cutaway: true,
+      showLid: false,
+      showSpools: true,
+      showAirflow: true,
+      showCables: true,
+      showLabels: true,
+      paused: false,
+      yaw: -0.45,
+      pitch: 0.28,
+      zoom: 1.0,
+      targetYaw: -0.45,
+      targetPitch: 0.28,
+      targetZoom: 1.0,
+      time: 0
+    };
+
+    // =========================================================================
+    // WEBGL1 ENGINE (REAL HARDWARE Z-BUFFER — ZERO TRANSPARENCY GLITCHES!)
+    // =========================================================================
+    const glCanvas = document.getElementById('glCanvas');
+    const hudCanvas = document.getElementById('hudCanvas');
+    const hud = hudCanvas.getContext('2d');
+    const wrap = document.getElementById('canvasWrap');
+    const gl = glCanvas.getContext('webgl', { antialias: true, alpha: true });
+
+    let W = 800, H = 520, DPR = Math.min(window.devicePixelRatio || 1, 2);
+
+    function resize() {
+      const rect = wrap.getBoundingClientRect();
+      W = Math.max(300, rect.width);
+      H = Math.max(300, rect.height);
+      glCanvas.width = Math.round(W * DPR);
+      glCanvas.height = Math.round(H * DPR);
+      hudCanvas.width = Math.round(W * DPR);
+      hudCanvas.height = Math.round(H * DPR);
+      hud.setTransform(DPR, 0, 0, DPR, 0, 0);
+      if (gl) gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    function getTheme() {
+      const s = getComputedStyle(document.documentElement);
+      const bg = s.getPropertyValue('--background').trim();
+      const isLight = document.documentElement.classList.contains('light') ||
+        bg.startsWith('#f') || bg.startsWith('#e') || bg.startsWith('rgb(255');
+      return {
+        isLight,
+        fg: s.getPropertyValue('--foreground').trim() || (isLight ? '#18181b' : '#f4f4f5'),
+        clear: isLight ? [0.97, 0.97, 0.98, 1.0] : [0.07, 0.09, 0.13, 1.0]
+      };
+    }
+    let theme = getTheme();
+    window.addEventListener('themechange', () => { theme = getTheme(); });
+
+    // Shaders: Directional + Hemisphere lighting with per-vertex color
+    const VS_SRC = `
+      attribute vec3 aPos;
+      attribute vec3 aNorm;
+      attribute vec3 aCol;
+      uniform mat4 uMVP;
+      varying vec3 vNorm;
+      varying vec3 vCol;
+      void main() {
+        gl_Position = uMVP * vec4(aPos, 1.0);
+        vNorm = aNorm;
+        vCol = aCol;
+      }
+    `;
+    const FS_SRC = `
+      precision mediump float;
+      varying vec3 vNorm;
+      varying vec3 vCol;
+      void main() {
+        vec3 n = normalize(vNorm);
+        vec3 l1 = normalize(vec3(0.45, 0.80, 0.55));
+        vec3 l2 = normalize(vec3(-0.55, 0.30, -0.45));
+        float d1 = max(dot(n, l1), 0.0) * 0.52;
+        float d2 = max(dot(n, l2), 0.0) * 0.22;
+        float amb = 0.42 + 0.08 * n.y;
+        vec3 col = vCol * min(1.15, amb + d1 + d2);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `;
+
+    function compileShader(type, src) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      return sh;
+    }
+    const prog = gl.createProgram();
+    gl.attachShader(prog, compileShader(gl.VERTEX_SHADER, VS_SRC));
+    gl.attachShader(prog, compileShader(gl.FRAGMENT_SHADER, FS_SRC));
+    gl.linkProgram(prog);
+    gl.useProgram(prog);
+
+    const locPos  = gl.getAttribLocation(prog, 'aPos');
+    const locNorm = gl.getAttribLocation(prog, 'aNorm');
+    const locCol  = gl.getAttribLocation(prog, 'aCol');
+    const locMVP  = gl.getUniformLocation(prog, 'uMVP');
+
+    const vboPos  = gl.createBuffer();
+    const vboNorm = gl.createBuffer();
+    const vboCol  = gl.createBuffer();
+
+    // Minimal Matrix Math (Column-major 4x4)
+    function mat4Perspective(fovRad, aspect, near, far) {
+      const f = 1 / Math.tan(fovRad / 2);
+      const nf = 1 / (near - far);
+      return new Float32Array([
+        f / aspect, 0, 0, 0,
+        0, f, 0, 0,
+        0, 0, (far + near) * nf, -1,
+        0, 0, (2 * far * near) * nf, 0
+      ]);
+    }
+    function mat4Mul(a, b) {
+      const out = new Float32Array(16);
+      for (let c = 0; c < 4; c++) {
+        for (let r = 0; r < 4; r++) {
+          out[c * 4 + r] =
+            a[0 * 4 + r] * b[c * 4 + 0] +
+            a[1 * 4 + r] * b[c * 4 + 1] +
+            a[2 * 4 + r] * b[c * 4 + 2] +
+            a[3 * 4 + r] * b[c * 4 + 3];
+        }
+      }
+      return out;
+    }
+    function mat4Translate(x, y, z) {
+      return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1]);
+    }
+    function mat4RotX(a) {
+      const c = Math.cos(a), s = Math.sin(a);
+      return new Float32Array([1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1]);
+    }
+    function mat4RotY(a) {
+      const c = Math.cos(a), s = Math.sin(a);
+      return new Float32Array([c,0,-s,0, 0,1,0,0, s,0,c,0, 0,0,0,1]);
+    }
+
+    function projectToScreen(mvp, x, y, z) {
+      const cx = mvp[0]*x + mvp[4]*y + mvp[8]*z + mvp[12];
+      const cy = mvp[1]*x + mvp[5]*y + mvp[9]*z + mvp[13];
+      const cz = mvp[2]*x + mvp[6]*y + mvp[10]*z + mvp[14];
+      const cw = mvp[3]*x + mvp[7]*y + mvp[11]*z + mvp[15];
+      if (cw <= 0.01) return null;
+      return {
+        sx: (cx / cw * 0.5 + 0.5) * W,
+        sy: (1 - (cy / cw * 0.5 + 0.5)) * H,
+        depth: cz / cw
+      };
+    }
+
+    // =========================================================================
+    // GEOMETRY BUILDER (TRIANGLES FOR HARDWARE Z-BUFFER)
+    // =========================================================================
+    let posArr = [], normArr = [], colArr = [];
+
+    function hexToRgb(hex) {
+      const n = parseInt(hex.slice(1), 16);
+      return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+    }
+
+    function addTri(a, b, c, rgb) {
+      const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+      const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nx /= len; ny /= len; nz /= len;
+      posArr.push(a[0],a[1],a[2], b[0],b[1],b[2], c[0],c[1],c[2]);
+      normArr.push(nx,ny,nz, nx,ny,nz, nx,ny,nz);
+      colArr.push(rgb[0],rgb[1],rgb[2], rgb[0],rgb[1],rgb[2], rgb[0],rgb[1],rgb[2]);
+    }
+
+    function addQuad(a, b, c, d, rgb) {
+      addTri(a, b, c, rgb);
+      addTri(a, c, d, rgb);
+    }
+
+    function addBox(cx, cy, cz, dx, dy, dz, colorSpec) {
+      const hx = dx / 2, hy = dy / 2, hz = dz / 2;
+      const v = [
+        [cx - hx, cy - hy, cz - hz], [cx + hx, cy - hy, cz - hz],
+        [cx + hx, cy + hy, cz - hz], [cx - hx, cy + hy, cz - hz],
+        [cx - hx, cy - hy, cz + hz], [cx + hx, cy - hy, cz + hz],
+        [cx + hx, cy + hy, cz + hz], [cx - hx, cy + hy, cz + hz]
+      ];
+      const col = (f) => hexToRgb(typeof colorSpec === 'string' ? colorSpec : (colorSpec[f] || colorSpec.all));
+      addQuad(v[4], v[5], v[6], v[7], col('front'));  // +Z
+      addQuad(v[1], v[0], v[3], v[2], col('back'));   // -Z
+      addQuad(v[0], v[4], v[7], v[3], col('left'));   // -X
+      addQuad(v[5], v[1], v[2], v[6], col('right'));  // +X
+      addQuad(v[7], v[6], v[2], v[3], col('top'));    // +Y
+      addQuad(v[0], v[1], v[5], v[4], col('bottom')); // -Y
+    }
+
+    function addWedge(xL, xR, yBot, yTopL, yTopR, cz, dz, hexTop, hexSide) {
+      const hz = dz / 2;
+      const cT = hexToRgb(hexTop), cS = hexToRgb(hexSide);
+      const v = [
+        [xL, yBot, cz - hz], [xR, yBot, cz - hz], [xR, yTopR, cz - hz], [xL, yTopL, cz - hz],
+        [xL, yBot, cz + hz], [xR, yBot, cz + hz], [xR, yTopR, cz + hz], [xL, yTopL, cz + hz]
+      ];
+      addQuad(v[7], v[6], v[2], v[3], cT); // sloped top
+      addQuad(v[4], v[5], v[6], v[7], cS); // front
+      addQuad(v[1], v[0], v[3], v[2], cS); // back
+      addQuad(v[0], v[4], v[7], v[3], cS); // left
+      addQuad(v[5], v[1], v[2], v[6], cS); // right
+      addQuad(v[0], v[1], v[5], v[4], cS); // bottom
+    }
+
+    function addCylY(cx, cy, cz, rTop, rBot, h, segs, hexSide, hexCap) {
+      const hy = h / 2, cS = hexToRgb(hexSide), cC = hexToRgb(hexCap || hexSide);
+      const topC = [cx, cy + hy, cz], botC = [cx, cy - hy, cz];
+      for (let i = 0; i < segs; i++) {
+        const a0 = (i / segs) * Math.PI * 2;
+        const a1 = ((i + 1) / segs) * Math.PI * 2;
+        const t0 = [cx + Math.cos(a0)*rTop, cy + hy, cz + Math.sin(a0)*rTop];
+        const t1 = [cx + Math.cos(a1)*rTop, cy + hy, cz + Math.sin(a1)*rTop];
+        const b0 = [cx + Math.cos(a0)*rBot, cy - hy, cz + Math.sin(a0)*rBot];
+        const b1 = [cx + Math.cos(a1)*rBot, cy - hy, cz + Math.sin(a1)*rBot];
+        addQuad(b0, b1, t1, t0, cS);
+        addTri(topC, t0, t1, cC);
+        addTri(botC, b1, b0, cC);
+      }
+    }
+
+    function addCylX(cx, cy, cz, r, len, segs, hexSide, hexCap) {
+      const hx = len / 2, cS = hexToRgb(hexSide), cC = hexToRgb(hexCap || hexSide);
+      const leftC = [cx - hx, cy, cz], rightC = [cx + hx, cy, cz];
+      for (let i = 0; i < segs; i++) {
+        const a0 = (i / segs) * Math.PI * 2;
+        const a1 = ((i + 1) / segs) * Math.PI * 2;
+        const l0 = [cx - hx, cy + Math.cos(a0)*r, cz + Math.sin(a0)*r];
+        const l1 = [cx - hx, cy + Math.cos(a1)*r, cz + Math.sin(a1)*r];
+        const r0 = [cx + hx, cy + Math.cos(a0)*r, cz + Math.sin(a0)*r];
+        const r1 = [cx + hx, cy + Math.cos(a1)*r, cz + Math.sin(a1)*r];
+        addQuad(l0, r0, r1, l1, cS);
+        addTri(leftC, l1, l0, cC);
+        addTri(rightC, r0, r1, cC);
+      }
+    }
+
+    // Solid 3D cylindrical tube for cables (NEVER disappears!)
+    function addTube(pts, radius, hex) {
+      const c = hexToRgb(hex);
+      const segs = 6;
+      for (let s = 0; s < pts.length - 1; s++) {
+        const p0 = pts[s], p1 = pts[s + 1];
+        const dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2];
+        const len = Math.hypot(dx, dy, dz);
+        if (len < 0.1) continue;
+        const tx = dx / len, ty = dy / len, tz = dz / len;
+        // Build orthonormal basis (u, v) perpendicular to tangent t
+        const ref = Math.abs(ty) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+        let ux = ty * ref[2] - tz * ref[1], uy = tz * ref[0] - tx * ref[2], uz = tx * ref[1] - ty * ref[0];
+        const uLen = Math.hypot(ux, uy, uz) || 1;
+        ux /= uLen; uy /= uLen; uz /= uLen;
+        const vx = ty * uz - tz * uy, vy = tz * ux - tx * uz, vz = tx * uy - ty * ux;
+
+        for (let i = 0; i < segs; i++) {
+          const a0 = (i / segs) * Math.PI * 2;
+          const a1 = ((i + 1) / segs) * Math.PI * 2;
+          const c0 = Math.cos(a0)*radius, s0 = Math.sin(a0)*radius;
+          const c1 = Math.cos(a1)*radius, s1 = Math.sin(a1)*radius;
+          const q0 = [p0[0] + ux*c0 + vx*s0, p0[1] + uy*c0 + vy*s0, p0[2] + uz*c0 + vz*s0];
+          const q1 = [p0[0] + ux*c1 + vx*s1, p0[1] + uy*c1 + vy*s1, p0[2] + uz*c1 + vz*s1];
+          const r0 = [p1[0] + ux*c0 + vx*s0, p1[1] + uy*c0 + vy*s0, p1[2] + uz*c0 + vz*s0];
+          const r1 = [p1[0] + ux*c1 + vx*s1, p1[1] + uy*c1 + vy*s1, p1[2] + uz*c1 + vz*s1];
+          addQuad(q0, r0, r1, q1, c);
+        }
+        // Small joint sphere/cube at corner
+        addBox(p1[0], p1[1], p1[2], radius*2.1, radius*2.1, radius*2.1, hex);
+      }
+    }
+
+    // =========================================================================
+    // BUILD COMPLETE SOLID SCENE
+    // =========================================================================
+    let labels3D = [];
+
+    function rebuildStaticGeometry() {
+      posArr = []; normArr = []; colArr = []; labels3D = [];
+
+      // 1. FOUR SEALED FEET (support outside, plugged inside)
+      for (const [fx, fz] of [[-145,-68], [145,-68], [-145,68], [145,68]]) {
+        addCylY(fx, -186, fz, 22, 22, 22, 14, '#ddd7c5', '#cfc8b4');
+        addCylY(fx, -138, fz, 16, 16, 4, 12, '#475569', '#334155');
+      }
+
+      // 2. STYROFOAM BOX (440x350x250 outer / 380x280x200 inner)
+      const foam = { all: '#ede7d5', top: '#f6f1e3', bottom: '#dfd7c2' };
+      addBox(0, -157.5, 0, 440, 35, 250, foam);      // Bottom
+      addBox(0, 0, -112.5, 440, 280, 25, foam);      // Back
+      addBox(-205, 0, 0, 30, 280, 200, foam);        // Left
+      addBox(205, 0, 0, 30, 280, 200, foam);         // Right
+      if (!state.cutaway) {
+        addBox(0, 0, 112.5, 440, 280, 25, foam);     // Front wall
+      }
+      if (state.showLid) {
+        addBox(0, 157.5, 0, 440, 35, 250, foam);
+        // Top-left exhaust damper ring
+        addCylY(BOX.ventX, 177, 0, 28, 28, 6, 16, '#e5e0d5', '#f1ede4');
+        const holeR = Math.max(3, 3 + (state.ventPct / 100) * 11);
+        addCylY(BOX.ventX, 179, 0, holeR, holeR, 4, 14, state.ventPct > 0 ? '#0f172a' : '#64748b', '#0f172a');
+        // Top-right fresh intake (Ø14mm directly above fans)
+        addCylY(BOX.intakeX, 177, 0, 16, 16, 6, 14, '#0284c7', '#38bdf8');
+        addCylY(BOX.intakeX, 179, 0, 7, 7, 4, 12, '#0f172a', '#0f172a');
+      }
+
+      // 3. U-SHAPED ABS + ALUMINUM SHIELDING IN HEATING CHAMBER (Zero exposed styrofoam!)
+      // 3a. Right Wall ABS Shield wrapped in Aluminum Foil (6mm standoffs from right wall)
+      addBox(182, -16, 0, 4, 248, 192, { all: '#cbd5e1', left: '#e2e8f0' });
+      for (const sy of [-125, 95]) for (const sz of [-80, 80]) addBox(187, sy, sz, 6, 16, 16, '#334155');
+
+      // 3b. FULL HEATING CHAMBER FLOOR TRAY (ABS + Aluminum, 5mm standoffs from floor!)
+      addBox(128, -133, 0, 108, 5, 192, { all: '#cbd5e1', top: '#e2e8f0', bottom: '#334155' });
+      for (const sx of [82, 174]) for (const sz of [-82, 82]) addBox(sx, -138, sz, 14, 5, 14, '#334155');
+      // 45° Bottom-Right Corner Air Scoop (guides hot downward air smoothly left into plenum!)
+      addWedge(152, 180, -130.5, -130.5, -102, 0, 190, '#e2e8f0', '#94a3b8');
+
+      // 3c. Integrated E27 Pedestal on the Floor Tray + Porcelain Socket + 40W Ceramic Lamp
+      addBox(BOX.lampX, -126, 0, 62, 10, 62, { all: '#334155', top: '#e2e8f0' });
+      addCylY(BOX.lampX, -102, 0, 22, 24, 38, 16, '#f8fafc', '#e2e8f0'); // Porcelain E27 Socket
+      addCylY(BOX.lampX, -56,  0, 29, 20, 54, 18, '#1e293b', '#0f172a'); // Nomoy Pet ND-13 40W Ceramic Lamp
+
+      // 3d. Central ABS Baffle Wall (X = 72) wrapped in Aluminum Foil on right side!
+      addBox(BOX.baffleX, 6.5, 0, 7, 203, 194, { all: '#2563eb', right: '#e2e8f0', left: '#3b82f6' });
+      // Support legs connecting baffle down to floor at Z = ±90
+      addBox(BOX.baffleX, -117.5, -90, 14, 45, 14, '#1d4ed8');
+      addBox(BOX.baffleX, -117.5,  90, 14, 45, 14, '#1d4ed8');
+
+      // 3e. Horizontal ABS Fan Tray (Y = +78) solidly bridging Baffle (X=72) to Right Shield (X=182)
+      addBox(127, BOX.fanShelfY, 0, 106, 6, 192, { all: '#1e40af', top: '#2563eb' });
+      addBox(127, BOX.fanShelfY - 9, -92, 106, 12, 8, '#1d4ed8');
+      addBox(127, BOX.fanShelfY - 9,  92, 106, 12, 8, '#1d4ed8');
+
+      // 4. FANS BOLTED ON TOP OF ABS TRAY
+      for (const [idx, fz] of [[-46], [46]].entries()) {
+        const zPos = fz[0];
+        const is70 = (state.setup === 'single70' && idx === 1);
+        const fSize = is70 ? 70 : 80;
+        const fThick = is70 ? 15 : 25;
+        const fy = BOX.fanShelfY + 3 + fThick / 2;
+        addBox(BOX.lampX, fy, zPos, fSize, fThick, fSize, { all: '#18181b', top: '#27272a' });
+        addCylY(BOX.lampX, fy, zPos, fSize * 0.44, fSize * 0.44, fThick + 1.5, 16, '#0f172a', is70 ? '#eab308' : '#38bdf8');
+      }
+      if (state.setup === 'quad') {
+        for (const fz of [-42, 42]) {
+          addBox(BOX.baffleX - 2, -117, fz, 25, 42, 60, '#18181b');
+          addCylX(BOX.baffleX - 2, -117, fz, 18, 27, 14, '#0f172a', '#38bdf8');
+        }
+      }
+
+      // 5. AERODYNAMIC TAPERED RAMP + SOLID SPOOL RACK
+      addWedge(-188, 68, -140, -110, -138, 0, 192, '#0ea5e9', '#0369a1');
+      // Two longitudinal rack rails + 6 solid posts resting on floor/ramp
+      addBox(-60, -96, -55, 252, 8, 10, '#334155');
+      addBox(-60, -96,  55, 252, 8, 10, '#334155');
+      for (const px of [-175, -60, 52]) for (const pz of [-55, 55]) addBox(px, -118, pz, 10, 40, 10, '#475569');
+      for (let sx = -176; sx <= 56; sx += 29) addBox(sx, -93.5, 0, 11, 5, 186, '#64748b');
+
+      // 6. FILAMENT SPOOLS (Ø200 x 66 mm sitting solidly on rack at Y = -91 -> center Y = +9)
+      if (state.showSpools) {
+        const colors = ['#ea580c', '#0284c7', '#16a34a'];
+        const xs = state.spools === 1 ? [-60] : state.spools === 2 ? [-122, -16] : [-146, -64, 18];
+        xs.forEach((sx, i) => {
+          addCylX(sx - 30, 9, 0, 96, 6, 24, '#1e293b', '#0f172a');
+          addCylX(sx + 30, 9, 0, 96, 6, 24, '#1e293b', '#0f172a');
+          addCylX(sx, 9, 0, 86, 54, 24, colors[i % 3], '#1e293b');
+          addCylX(sx, 9, 0, 26, 68, 14, '#09090b', '#09090b');
+        });
+      }
+
+      // 7. CONTROLLERS & SENSORS (W3001 + NTC Probe | Hygrometer LCD + Probe)
+      // W3001 External Box on right wall
+      addBox(234, 45, 52, 26, 44, 62, { all: '#f8fafc', front: '#1e293b', right: '#e2e8f0' });
+      addBox(234, 48, 83.5, 18, 22, 2, '#ef4444'); // LED display face
+
+      // W3001 NTC Metallic Sensor Probe (BRIGHT GREEN CLIP right at first spool intake, shielded from IR!)
+      addBox(46, -90, 55, 14, 10, 14, '#22c55e'); // Printed sensor clip on rack rail
+      addCylX(46, -82, 55, 4.5, 26, 10, '#e2e8f0', '#22c55e'); // Metallic NTC tip
+
+      // HYGROMETER LCD Display (Mounted externally on FRONT-LEFT corner so you read it easily!)
+      addBox(-145, 78, 128, 48, 28, 16, { all: '#18181b', front: '#0f172a' });
+      addBox(-145, 78, 136.5, 36, 18, 1.5, '#67e8f9'); // LCD screen
+      // HYGROMETER Cylindrical Black Probe (Mounted inside upper-left wall near humid exhaust!)
+      addBox(-184, 102, -52, 10, 14, 14, '#06b6d4'); // Printed clip on left wall
+      addCylY(-175, 102, -52, 7, 7, 36, 12, '#18181b', '#06b6d4'); // Slotted probe
+
+      // 8. SOLID 3D CABLES (NO THERMAL FUSE — direct clean routing!)
+      if (state.showCables) {
+        // AC Cable (Yellow): Socket floor -> passes under floor tray -> exits right wall gland -> W3001
+        addTube([
+          [BOX.lampX, -124, -18], [168, -124, -84], [228, -124, -84], [228, 45, -84], [228, 45, 22]
+        ], 2.5, '#facc15');
+        // 12V Fan Cables (Red): Both 80mm fans -> back-right channel -> exits right wall gland -> 12V PSU
+        addTube([
+          [BOX.lampX, 92, 46], [174, 92, -88], [174, -108, -88], [234, -108, -88]
+        ], 2.0, '#ef4444');
+        addTube([
+          [BOX.lampX, 92, -46], [174, 92, -88]
+        ], 2.0, '#ef4444');
+        // W3001 NTC Sensor Cable (Green): W3001 -> enters right wall -> along front rail -> NTC clip
+        addTube([
+          [228, 26, 55], [228, -96, 55], [178, -96, 55], [46, -96, 55], [46, -86, 55]
+        ], 1.8, '#22c55e');
+        // Hygrometer Probe Cable (Cyan): Front-left LCD -> wraps left corner -> enters left wall -> probe
+        addTube([
+          [-168, 78, 128], [-224, 78, 128], [-224, 102, -52], [-175, 102, -52]
+        ], 1.8, '#06b6d4');
+      }
+
+      // Upload static buffers to GPU
+      gl.bindBuffer(gl.ARRAY_BUFFER, vboPos);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(posArr), gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, vboNorm);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(normArr), gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, vboCol);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(colArr), gl.STATIC_DRAW);
+
+      // 3D Labels
+      labels3D = [
+        { p: [BOX.lampX, -130, 42], text: 'Base ABS + Alumínio (Piso inteiro)', color: '#94a3b8' },
+        { p: [BOX.lampX, -52, 0],   text: 'Cerâmica 40W + Soquete E27', color: '#f97316' },
+        { p: [BOX.lampX, 118, 0],   text: state.setup === 'single70' ? '1× 80mm + 1× 70mm AVC' : '2× Fan 80mm (Bandeja ABS)', color: '#38bdf8' },
+        { p: [BOX.baffleX, 22, 85], text: 'Defletor ABS + Alumínio', color: '#60a5fa' },
+        { p: [-65, -122, 72],       text: 'Rampa + Grade Apoio', color: '#0ea5e9' },
+        { p: [46, -68, 65],         text: 'Sonda NTC (W3001)', color: '#22c55e' },
+        { p: [-145, 104, 134],      text: 'Display Higrômetro (Fora)', color: '#06b6d4' },
+        { p: [-175, 126, -52],      text: 'Sonda Higrômetro (Dentro)', color: '#06b6d4' },
+        { p: [238, 76, 52],         text: 'Controlador W3001', color: '#facc15' }
+      ];
+    }
+
+    // =========================================================================
+    // AIRFLOW PARTICLES (DRAWN ON HUD OVERLAY WITH DEPTH CUEING)
+    // =========================================================================
+    const particles = [];
+    function spawnParticle(p, rand = false) {
+      const r = Math.random();
+      p.role = (r < 0.16 && state.ventPct > 0) ? 'intake' : (r < 0.30 && state.ventPct > 0) ? 'exhaust' : 'recirc';
+      p.t = rand ? Math.random() : 0;
+      p.speed = 0.22 + Math.random() * 0.16;
+      p.zOff = (Math.random() - 0.5) * 145;
+      p.slot = Math.random();
+    }
+    for (let i = 0; i < 160; i++) { const p = {}; spawnParticle(p, true); particles.push(p); }
+
+    function lerp(a, b, t) { return a + (b - a) * t; }
+    function evalPath(pts, t) {
+      const segs = pts.length - 1;
+      const ft = Math.max(0, Math.min(0.9999, t)) * segs;
+      const i = Math.floor(ft), lt = ft - i;
+      const a = pts[i], b = pts[i + 1];
+      return [lerp(a[0], b[0], lt), lerp(a[1], b[1], lt), lerp(a[2], b[2], lt), lerp(a[3], b[3], lt)];
+    }
+
+    function getParticlePos(p, tOverride) {
+      const t = tOverride !== undefined ? tOverride : p.t;
+      const z = p.zOff * 0.78;
+      if (p.role === 'intake') {
+        return evalPath([
+          [BOX.intakeX, 188, 0, 0.0], [BOX.lampX, 95, z*0.5, 0.18],
+          [BOX.lampX, -15, z*0.45, 0.88], [105, -112, z*0.5, 1.0]
+        ], t);
+      }
+      if (p.role === 'exhaust') {
+        return evalPath([
+          [-75, -104, z*0.4, 0.80], [-128, 12, z*0.35, 0.62],
+          [BOX.ventX, 122, z*0.15, -0.75], [BOX.ventX, 195, 0, -1.0]
+        ], t);
+      }
+      const riseX = -170 + p.slot * 220;
+      const plenumY = lerp(-118, -103, (70 - riseX) / 255);
+      return evalPath([
+        [BOX.lampX, 118, z*0.55, 0.56], [BOX.lampX, 25, z*0.5, 0.85],
+        [BOX.lampX, -82, z*0.45, 1.0], [148, -118, z*0.5, 0.96],
+        [72, -118, z*0.55, 0.92], [riseX, plenumY, z*0.75, 0.84],
+        [riseX, 10, z*0.75, 0.70], [riseX, 122, z*0.65, 0.58],
+        [72, 122, z*0.55, 0.56], [BOX.lampX, 118, z*0.55, 0.56]
+      ], t);
+    }
+
+    function tempColor(temp) {
+      if (temp < -0.1) return '#a855f7';
+      if (temp < 0.25) return '#38bdf8';
+      if (temp < 0.65) return '#f59e0b';
+      if (temp < 0.88) return '#f97316';
+      return '#ef4444';
+    }
+
+    // =========================================================================
+    // TELEMETRY
+    // =========================================================================
+    function updateTelemetry() {
+      const mat = MATERIALS[state.material];
+      const fanFactor = state.fanPct / 100;
+      const ventLoss = (state.ventPct / 100) * 11;
+      const maxT = 91 - ventLoss + (state.setup === 'quad' ? 2 : 0);
+      const spoolTemp = Math.min(mat.target, maxT);
+      const wallTemp = Math.max(36, Math.round(54 - fanFactor * 10 + (spoolTemp - 60) * 0.25));
+      const uniform = Math.min(98, Math.round((state.setup === 'quad' ? 91 : 88) + fanFactor * 9 - (state.spools - 2) * 0.8));
+
+      document.getElementById('kpiSpoolTemp').textContent = spoolTemp.toFixed(1) + ' °C';
+      document.getElementById('kpiSpoolSub').textContent = spoolTemp >= mat.target - 1.2
+        ? `Alvo: ${mat.target} °C (${mat.name}) ✓` : `Alvo: ${mat.target} °C (Feche o registro)`;
+      document.getElementById('kpiWallTemp').textContent = wallTemp + ' °C';
+      document.getElementById('kpiWallTemp').style.color = '#22c55e';
+      document.getElementById('kpiUniform').textContent = uniform + '%';
+      document.getElementById('kpiUniformSub').textContent = `ΔT entre carretéis: ~${((100 - uniform) * 0.25).toFixed(1)} °C`;
+    }
+
+    // =========================================================================
+    // MAIN RENDER LOOP
+    // =========================================================================
+    function render() {
+      state.yaw += (state.targetYaw - state.yaw) * 0.15;
+      state.pitch += (state.targetPitch - state.pitch) * 0.15;
+      state.zoom += (state.targetZoom - state.zoom) * 0.15;
+
+      if (!state.paused) {
+        const dt = 0.016;
+        state.time += dt;
+        const mult = (0.35 + (state.fanPct / 100) * 1.15) * (state.setup === 'quad' ? 1.3 : 1.05);
+        for (const p of particles) {
+          p.t += p.speed * mult * dt;
+          if (p.t >= 1) spawnParticle(p, false);
+        }
+      }
+
+      // Compute MVP Matrix
+      const proj = mat4Perspective(38 * Math.PI / 180, W / H, 20, 3000);
+      const view = mat4Mul(
+        mat4Translate(0, -10, -860 / state.zoom),
+        mat4Mul(mat4RotX(state.pitch), mat4RotY(state.yaw))
+      );
+      const mvp = mat4Mul(proj, view);
+
+      // 1. WebGL Solid Render with Hardware Z-Buffer
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LEQUAL);
+      gl.clearColor(theme.clear[0], theme.clear[1], theme.clear[2], theme.clear[3]);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+      gl.uniformMatrix4fv(locMVP, false, mvp);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, vboPos);
+      gl.enableVertexAttribArray(locPos);
+      gl.vertexAttribPointer(locPos, 3, gl.FLOAT, false, 0, 0);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, vboNorm);
+      gl.enableVertexAttribArray(locNorm);
+      gl.vertexAttribPointer(locNorm, 3, gl.FLOAT, false, 0, 0);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, vboCol);
+      gl.enableVertexAttribArray(locCol);
+      gl.vertexAttribPointer(locCol, 3, gl.FLOAT, false, 0, 0);
+
+      gl.drawArrays(gl.TRIANGLES, 0, posArr.length / 3);
+
+      // 2. HUD Overlay: Airflow Particles & Crisp 3D Labels
+      hud.clearRect(0, 0, W, H);
+
+      if (state.showAirflow) {
+        for (const p of particles) {
+          const cur = getParticlePos(p);
+          const prv = getParticlePos(p, Math.max(0, p.t - 0.024));
+          const s1 = projectToScreen(mvp, cur[0], cur[1], cur[2]);
+          const s0 = projectToScreen(mvp, prv[0], prv[1], prv[2]);
+          if (!s1 || !s0) continue;
+          const col = tempColor(cur[3]);
+          hud.strokeStyle = col;
+          hud.globalAlpha = 0.65;
+          hud.lineWidth = 2.2;
+          hud.lineCap = 'round';
+          hud.beginPath();
+          hud.moveTo(s0.sx, s0.sy);
+          hud.lineTo(s1.sx, s1.sy);
+          hud.stroke();
+          hud.globalAlpha = 0.95;
+          hud.fillStyle = col;
+          hud.beginPath();
+          hud.arc(s1.sx, s1.sy, 3.0, 0, Math.PI * 2);
+          hud.fill();
+        }
+        hud.globalAlpha = 1;
+      }
+
+      if (state.showLabels) {
+        hud.font = '600 11px system-ui, -apple-system, sans-serif';
+        hud.textAlign = 'center';
+        hud.textBaseline = 'middle';
+        for (const lb of labels3D) {
+          const sc = projectToScreen(mvp, lb.p[0], lb.p[1], lb.p[2]);
+          if (!sc) continue;
+          const tw = hud.measureText(lb.text).width;
+          hud.fillStyle = theme.isLight ? 'rgba(255,255,255,0.90)' : 'rgba(15,23,42,0.88)';
+          hud.strokeStyle = lb.color;
+          hud.lineWidth = 1.1;
+          hud.beginPath();
+          hud.roundRect(sc.sx - tw / 2 - 6, sc.sy - 10, tw + 12, 20, 5);
+          hud.fill();
+          hud.stroke();
+          hud.fillStyle = theme.fg;
+          hud.fillText(lb.text, sc.sx, sc.sy);
+        }
+      }
+
+      requestAnimationFrame(render);
+    }
+
+    // =========================================================================
+    // POINTER ORBIT (NATURAL DIRECTION) & UI CONTROLS
+    // =========================================================================
+    let dragging = false, lastX = 0, lastY = 0;
+    glCanvas.addEventListener('pointerdown', e => {
+      dragging = true; lastX = e.clientX; lastY = e.clientY;
+      glCanvas.setPointerCapture(e.pointerId);
+    });
+    glCanvas.addEventListener('pointermove', e => {
+      if (!dragging) return;
+      const dx = e.clientX - lastX, dy = e.clientY - lastY;
+      lastX = e.clientX; lastY = e.clientY;
+      state.targetYaw += dx * 0.008;
+      state.targetPitch = Math.max(-1.25, Math.min(1.25, state.targetPitch + dy * 0.008));
+    });
+    glCanvas.addEventListener('pointerup', () => dragging = false);
+    glCanvas.addEventListener('pointercancel', () => dragging = false);
+    glCanvas.addEventListener('wheel', e => {
+      e.preventDefault();
+      state.targetZoom = Math.max(0.65, Math.min(1.9, state.targetZoom - e.deltaY * 0.0008));
+    }, { passive: false });
+
+    const VIEWS = {
+      iso:     { yaw: -0.45, pitch: 0.28, zoom: 1.0 },
+      front:   { yaw: 0.0,   pitch: 0.05, zoom: 1.08 },
+      chamber: { yaw: -1.08, pitch: 0.24, zoom: 1.30 },
+      sensors: { yaw: 0.42,  pitch: 0.26, zoom: 1.08 },
+      top:     { yaw: 0.0,   pitch: 1.25, zoom: 1.02 }
+    };
+
+    document.querySelectorAll('.view-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const v = VIEWS[btn.dataset.view];
+        state.targetYaw = v.yaw; state.targetPitch = v.pitch; state.targetZoom = v.zoom;
+        document.querySelectorAll('.view-btn').forEach(b => {
+          b.className = 'view-btn pill-btn text-xs px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)]';
+        });
+        btn.className = 'view-btn pill-btn text-xs px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium';
+      });
+    });
+
+    const SETUP_NAMES = {
+      dual80:   '★ Blindagem em U (ABS + Alumínio) + 2× Fan 80mm',
+      quad:     'Turbo: 2× 80mm + 2× 60mm no Plenum',
+      single70: '1× 80mm + 1× 70mm AVC (Ball Bearing)'
+    };
+
+    document.querySelectorAll('.setup-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.setup = btn.dataset.setup;
+        document.getElementById('badgeLayout').textContent = SETUP_NAMES[state.setup];
+        document.querySelectorAll('.setup-btn').forEach(b => {
+          b.className = 'setup-btn text-left p-2.5 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)]/50';
+        });
+        btn.className = 'setup-btn text-left p-2.5 rounded-lg border border-[var(--primary)] bg-[var(--primary)]/10';
+        rebuildStaticGeometry();
+        updateTelemetry();
+      });
+    });
+
+    document.querySelectorAll('.mat-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.material = btn.dataset.mat;
+        document.querySelectorAll('.mat-btn').forEach(b => {
+          b.className = 'mat-btn text-xs py-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)]';
+        });
+        btn.className = 'mat-btn text-xs py-1.5 rounded-md border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium';
+        updateTelemetry();
+      });
+    });
+
+    document.getElementById('slSpools').addEventListener('input', e => {
+      state.spools = parseInt(e.target.value, 10);
+      document.getElementById('valSpools').textContent = state.spools + (state.spools === 1 ? ' carretel' : ' carretéis');
+      rebuildStaticGeometry();
+      updateTelemetry();
+    });
+
+    document.getElementById('slFan').addEventListener('input', e => {
+      state.fanPct = parseInt(e.target.value, 10);
+      document.getElementById('valFan').textContent = `${(3 + (state.fanPct / 100) * 9).toFixed(1)} V (${state.fanPct}%)`;
+      updateTelemetry();
+    });
+
+    document.getElementById('slVent').addEventListener('input', e => {
+      state.ventPct = parseInt(e.target.value, 10);
+      const tag = state.ventPct === 0 ? 'Fechada' : state.ventPct <= 40 ? 'Ideal' : 'Aberta';
+      document.getElementById('valVent').textContent = `${state.ventPct}% (${tag})`;
+      rebuildStaticGeometry();
+      updateTelemetry();
+    });
+
+    ['chkCutaway','chkLid','chkSpools','chkCables'].forEach(id => {
+      const map = { chkCutaway: 'cutaway', chkLid: 'showLid', chkSpools: 'showSpools', chkCables: 'showCables' };
+      document.getElementById(id).addEventListener('change', e => {
+        state[map[id]] = e.target.checked;
+        rebuildStaticGeometry();
+      });
+    });
+    document.getElementById('chkAirflow').addEventListener('change', e => state.showAirflow = e.target.checked);
+    document.getElementById('chkLabels').addEventListener('change', e => state.showLabels = e.target.checked);
+
+    document.getElementById('btnPause').addEventListener('click', e => {
+      state.paused = !state.paused;
+      e.target.textContent = state.paused ? 'Retomar Fluxo' : 'Pausar Fluxo';
+    });
+    document.getElementById('btnResetCam').addEventListener('click', () => {
+      state.targetYaw = VIEWS.iso.yaw; state.targetPitch = VIEWS.iso.pitch; state.targetZoom = VIEWS.iso.zoom;
+    });
+
+    rebuildStaticGeometry();
+    updateTelemetry();
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>
