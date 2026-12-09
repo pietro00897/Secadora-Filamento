@@ -2,6 +2,25 @@
 
 Projeto completo (simulador 3D WebGL + peças paramétricas OpenSCAD/STL) para transformar uma caixa de isopor (`38×20×28 cm` internos) com lâmpada cerâmica **Nomoy Pet ND-13 40 W**, ventoinhas **12 V**, controlador **W3001** e **higrômetro com sonda** em uma secadora de filamento de alta eficiência (até 3 carretéis de 1 kg).
 
+> **In English:** a filament dryer built from a styrofoam box. A 40 W ceramic
+> heat lamp is switched by a W3001 thermostat with an NTC probe, two 12 V fans
+> push the hot air through a baffle into the spool bay, and a hygrometer tracks
+> humidity. Includes parametric OpenSCAD parts, ready-to-print STLs and a WebGL
+> simulator of the assembly and airflow.
+
+## Como funciona
+
+- **Aquecimento:** lâmpada cerâmica de 40 W num soquete E27, ligada e desligada
+  pelo controlador **W3001**, que lê a temperatura por uma sonda NTC presa logo
+  depois do defletor.
+- **Circulação:** duas ventoinhas de 80 mm e 12 V, com fonte de 12 V, empurram o
+  ar quente para baixo, pelo plenum, até a baia dos carretéis.
+- **Controle de umidade:** higrômetro com sonda na baia e um registro giratório na
+  saída de ar.
+- **Alvos de temperatura no simulador:** PLA 50 °C, PETG 65 °C e ABS 75 °C.
+- **Ferramentas:** peças paramétricas em OpenSCAD, impressas numa FlashForge AD5X,
+  e um simulador 3D em WebGL (`index.html`) para conferir montagem, fiação e fluxo.
+
 ## Visualizador 3D Interativo
 Abra [index.html](./index.html) no navegador para inspecionar a montagem mecânica, blindagem em U, cabos e simulação de fluxo de ar.
 
